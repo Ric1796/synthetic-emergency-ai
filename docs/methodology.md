@@ -1,7 +1,10 @@
-# Design decisions
+# Methodology
 
-Rationale for the non-obvious technical choices in this pipeline. Each
-section maps to code in `src/`.
+Rationale for the non-obvious technical choices in this pipeline: why a
+PINN, why a GAN, why conformal prediction, why these specific metrics and
+activation functions. Each section maps to code in `src/`. For what the
+system is made of, see [architecture.md](architecture.md); for how it
+performed, see [experiments.md](experiments.md).
 
 ## 1. Log1p + MinMaxScaler on physical targets (`src/pinn/trainer.py`, `src/gan/trainer.py`)
 

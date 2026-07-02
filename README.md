@@ -1,13 +1,52 @@
-# synthetic-emergency-ai
+# physics-informed-synthetic-emergency-data
 
-A synthetic-data pipeline for **radiological emergency response**: it combines a
-physics simulator, a physics-informed neural network (PINN), a physics-guided
-GAN with conformal certification, and a multi-label classifier that forecasts
-regulatory intervention thresholds (**NIO** — *Niveles de Intervención
-Operacional*, Spain's PLABEN / IAEA GSG-2 / ICRP-63 operational intervention
-levels) 30 and 60 minutes ahead of a radiological release.
+A physics-informed synthetic-data pipeline for **radiological emergency
+response**: a Gaussian Plume Model, a physics-informed neural network
+(PINN), a physics-guided GAN certified by conformal prediction, and a
+multi-label classifier that forecasts regulatory intervention thresholds
+(**NIO** — *Niveles de Intervención Operacional*, Spain's PLABEN / IAEA
+GSG-2 / ICRP-63 operational intervention levels) 30 and 60 minutes ahead of
+a radiological release.
 
-## Pipeline
+## 1. Problem
+
+Training a model to forecast radiological emergency thresholds needs
+examples of severe events — and real ones are (thankfully) extremely rare.
+A classifier trained only on the handful of real large-scale releases in
+history would never see enough evacuation-level examples to learn from,
+and using real incident data for this kind of R&D raises its own access and
+sensitivity issues. The alternative this project takes: generate physically
+grounded synthetic data at the volume and severity balance ML needs, and
+build in the statistical machinery to prove that data is trustworthy before
+anything is trained on it.
+
+## 2. Motivation
+
+- **Why a physics simulator first, not just a GAN**: a GAN trained on real
+  data alone learns *correlations* in whatever data it sees; it has no
+  guarantee of respecting the underlying physics on scenarios sparser than
+  its training set. Starting from a Gaussian Plume Model means every "real"
+  scenario used downstream is deterministically correct — dose follows from
+  the physics, not from a fit.
+- **Why a PINN**: encodes physical constraints (shielding must reduce dose,
+  wet deposition must dominate over dry) directly into a differentiable
+  model, which then acts both as a fast surrogate for the physics simulator
+  and as a soft training signal for the GAN. See
+  [docs/methodology.md](docs/methodology.md#2-silu-activation-not-relu-srcpinnmodelpy).
+- **Why a GAN on top of a physics generator that already works**: the
+  physics generator can only produce the specific archetype/parameter
+  ranges it was explicitly coded for. A GAN, guided by the PINN and
+  certified against an *independent* physical judge, can extend coverage
+  beyond those hand-picked ranges without losing physical grounding — see
+  [docs/methodology.md §6](docs/methodology.md#6-gan-certified-by-an-independent-physical-judge-srcganconformalpy).
+- **Why conformal prediction, not a fixed threshold**: this is a
+  safety-critical domain where a missed evacuation call and a missed
+  food-restriction call don't cost the same. Conformal prediction gives a
+  distribution-free, per-severity recall guarantee instead of one arbitrary
+  cutoff — see
+  [docs/methodology.md §7-8](docs/methodology.md#7-conformal-prediction-instead-of-a-fixed-error-threshold-srcganconformalpycalibrate).
+
+## 3. Pipeline
 
 ```
 Physical Simulation (Gaussian Plume Model)
@@ -25,85 +64,75 @@ GAN Data Augmentation             — certified via conformal prediction
 Emergency Classification Model    — multi-label NIO forecaster (30/60 min)
         │
         ▼
-Explainability + LLM Report       — planned, not yet implemented
+Explainability + LLM Report       — future work, see docs/future_work.md
 ```
 
-Each arrow is a pipeline stage under `src/`, and `src/pipeline.py` runs them
-end to end with checkpointing (skips a stage if its output already exists).
+Each arrow is a pipeline stage under `src/` (see
+[docs/architecture.md](docs/architecture.md) for the full module map and
+data flow), and `src/pipeline.py` runs them end to end with checkpointing
+(skips a stage if its output already exists).
 
-## Highlights
+## 4. Technologies
 
-- **Physics-informed synthetic data**: a Gaussian Plume Model generates
-  scenarios stratified across 5 severity archetypes, from background to
-  evacuation, so rare high-severity events aren't underrepresented.
-- **PINN digital twin**: a neural network trained with both a data loss and
-  a physics-consistency loss (dose must not increase with shielding
-  thickness, wet deposition must dominate over dry), acting as a
-  differentiable surrogate for the GPM forward model — reusable for
-  gradient-based **inverse** problems (estimating source term Q, height H,
-  position from multi-station dose readings).
-- **GAN augmentation with independent certification**: the generator is
-  guided by the PINN during training, but every synthetic sample is
-  re-checked against the analytical GPM equations — a judge the GAN never
-  saw — via conformal prediction, rejecting samples the model hallucinated.
-- **Severity-aware conformal calibration**: the classifier's decision
-  thresholds are calibrated per NIO with an alpha tuned to the cost of a
-  false negative (99% required recall for evacuation, down to 90% for
-  lower-severity alerts).
+Only what's actually used in this repo:
 
-## Results
+- **PyTorch** — PINN and GAN (generator + discriminator)
+- **scikit-learn** — RandomForest multi-label classifier
+- **NumPy / SciPy** — vectorized GPM physics, conformal calibration, distributional audit (JSD)
+- **pandas** — dataset generation, merging, auditing
+- **SHAP** — classifier explainability (feature attribution per NIO target)
+- **Phik** — nonlinear feature-dependency analysis for feature selection
+- **Matplotlib / Seaborn** — all diagnostic plots in `figures/`
+- **Conformal prediction** — custom split-conformal implementation (not a library), calibrated per NIO severity
 
-Generated by `python -m src.pipeline --force` (see `docs/design_decisions.md`
-for the reasoning behind each metric below).
+## 5. Results
 
-**PINN digital twin** — trained with early stopping (914 epochs). Physics
-loss stabilizes near 0 with intermittent spikes from the second-order
-gradient term; the fidelity scatter shows the expected spread of a
-regression spanning ~8 orders of magnitude in dose.
+Generated by `python -m src.pipeline --force`. Full numeric breakdown in
+[docs/experiments.md](docs/experiments.md).
 
 ![PINN training evaluation](figures/pinn_training_evaluation.png)
 
-**GAN conformal certification** — 91.3% of generated scenarios pass the
-independent GPM judge at α=5%; the rest are rejected as physically
-inconsistent ("hallucinated") before they can reach the classifier.
-
 ![GAN conformal trust dashboard](figures/gan_conformal_trust_dashboard.png)
-
-**Synthetic dataset audit** — the GAN-certified output's *dose* distribution
-matches the real one closely (PSI 0.005 continuous / 0.027 on operational
-severity bins), and physical fidelity against the analytical equations is
-97.1%. The average PSI across all 5 physical variables is 0.102 — right at
-the "moderate drift" boundary of the usual PSI convention (<0.1 none,
-0.1-0.25 moderate, >0.25 significant) — driven mainly by the wind speed
-(0.20) and distance (0.14) marginals, not by dose. Nothing in the GAN's
-training objective constrains those input marginals directly, only the
-physical output via the conformal judge, so this is a real, disclosed gap
-rather than a rounding artifact. The dose-vs-distance panel (bottom-left)
-fits its regression in log space — an earlier linear-space version gave a
-misleading visual gap, dominated by a handful of extreme high-dose points;
-in log space and via binned medians the two curves track closely.
 
 ![Dataset audit summary](figures/dataset_audit_summary.png)
 
-**NIO classifier** — all 11 targets reach F2 ≥ 0.96 on the held-out test
-set, with conformal thresholds enforcing the per-severity recall
-guarantees from `src/config.py::CONFORMAL_ALPHA_BY_NIO` (e.g. Evacuación
-at 97.9% recall against a 99% target alpha).
-
 ![Classifier temporal results](figures/classifier_temporal_results.png)
+
+Headline numbers: PINN converges with early stopping at epoch 914; the GAN
+passes 91.3% of generated scenarios through independent conformal
+certification (α=5%); the certified synthetic dataset reaches 97.1%
+physical fidelity against the analytical equations, with a disclosed
+moderate drift (PSI ≈ 0.10–0.20) in the wind/distance input marginals — see
+experiments.md for why; the classifier clears F2 ≥ 0.96 on all 11 NIO
+targets, with conformal thresholds enforcing stricter recall (down to a
+P≥0.28 decision bar) for the highest-severity target, Evacuación.
 
 Additional plots: `figures/gan_training_metrics.png` and
 `figures/gan_scenario_analysis.png` (GAN stability and scenario realism).
 
+## 6. Future work
+
+Not built yet — no empty placeholder folders in `src/` for these, they're
+just documented honestly:
+
+- Explainability + LLM-generated incident reports
+- CI pipeline (GitHub Actions) for automated testing/retraining
+- Seeded GAN/PINN training for exact run-to-run reproducibility
+- Narrowing the input-marginal drift flagged in the dataset audit
+- Source-term inverse estimation using the PINN as a differentiable surrogate
+- Cloud deployment for real-time inference (once there's an actual consumer for it)
+
+Full detail in [docs/future_work.md](docs/future_work.md).
+
 ## Repository structure
 
 ```
-synthetic-emergency-ai/
+physics-informed-synthetic-emergency-ai/
 ├── data/                   synthetic datasets (see Data below)
 ├── models/                 trained artifacts (see Models below)
 ├── figures/                plots generated by each training stage (see Results)
 ├── notebooks/              exploratory notebooks (currently empty)
-├── docs/                   design_decisions.md — rationale behind key technical choices
+├── docs/                   architecture.md, methodology.md, experiments.md, future_work.md
 ├── src/
 │   ├── config.py           central paths, feature/target lists
 │   ├── simulation/         GPM physics engine + synthetic scenario generator
@@ -125,8 +154,8 @@ station or incident data.
 |---|---|---|
 | `data/seed_scenarios.csv` | 10,000 | Physics-generated seed, stratified across 5 severity archetypes (background → evacuation). Feeds the PINN and the GAN. |
 | `data/temporal_scenarios.csv` | 20,000 | Adds a time dimension (plume arrival, observation lag) for the 30/60-min classifier. |
-| `data/gan_certified_scenarios.csv` | ~varies | GAN output that passed conformal certification against the analytical GPM judge (see `src/gan/conformal.py`). |
-| `data/merged_training_dataset.csv` | ~varies | Seed + certified-synthetic merged, with a distributional/physical fidelity audit (`src/utils/dataset_merge.py`). |
+| `data/gan_certified_scenarios.csv` | 9,127 | GAN output that passed conformal certification against the analytical GPM judge (see `src/gan/conformal.py`). |
+| `data/merged_training_dataset.csv` | 19,127 | Seed + certified-synthetic merged, with a distributional/physical fidelity audit (`src/utils/dataset_merge.py`). |
 
 ## Models
 
@@ -163,6 +192,13 @@ python -m src.gan.trainer
 python -m src.utils.dataset_merge
 python -m src.classifier.trainer
 ```
+
+## Documentation
+
+- [docs/architecture.md](docs/architecture.md) — module map, data flow, why a shared `config.py`
+- [docs/methodology.md](docs/methodology.md) — rationale for every non-obvious technical choice
+- [docs/experiments.md](docs/experiments.md) — full numeric results, per-target metrics, reproduction steps
+- [docs/future_work.md](docs/future_work.md) — what's not built yet, and why
 
 ## References
 
