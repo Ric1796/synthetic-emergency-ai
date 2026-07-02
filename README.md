@@ -23,9 +23,7 @@ GAN Data Augmentation             — certified via conformal prediction
         │                           against an independent analytical judge
         ▼
 Emergency Classification Model    — multi-label NIO forecaster (30/60 min)
-        │
-        ▼
-Explainability + LLM Report       — planned, not yet implemented
+
 ```
 
 Each arrow is a pipeline stage under `src/`, and `src/pipeline.py` runs them
