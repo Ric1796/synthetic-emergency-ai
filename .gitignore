@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+*.egg-info/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+
+# 121 MB, over GitHub's 100 MB limit — regenerate with:
+#   python -m src.pipeline --desde 5
+models/nio_classifier.pkl

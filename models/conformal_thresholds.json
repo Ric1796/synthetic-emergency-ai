@@ -1,0 +1,13 @@
+{
+  "NIO_Alerta_Temprana_30min": 0.8825727790564187,
+  "NIO_Alerta_Temprana_60min": 0.8773202968585281,
+  "NIO_Refugio_30min": 0.5983460184484665,
+  "NIO_Refugio_60min": 0.5968192980897116,
+  "NIO_Evacuacion_30min": 0.28248714970705147,
+  "NIO_Evacuacion_60min": 0.28352189450845566,
+  "NIO_Yodo_30min": 0.7546770469686591,
+  "NIO_Yodo_60min": 0.7584132712737319,
+  "NIO_Alimentos_30min": 0.7967620785223414,
+  "NIO_Alimentos_60min": 0.715776659376858,
+  "NIO_Fuente": 0.773774646297098
+}
